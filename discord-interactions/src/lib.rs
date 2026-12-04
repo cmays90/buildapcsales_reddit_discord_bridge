@@ -17,7 +17,7 @@ mod worker_glue {
     };
 
     use crate::interactions::{
-        Interaction, MESSAGE_COMPONENT, NOTIFY_CUSTOM_ID, PING, diff_roles, offered_role_ids,
+        Interaction, MESSAGE_COMPONENT, PING, diff_roles, is_notify_select, offered_role_ids,
         verify_signature,
     };
 
@@ -64,11 +64,14 @@ mod worker_glue {
         ) else {
             return Response::error("bad request", 400);
         };
-        if data.custom_id != NOTIFY_CUSTOM_ID {
+        if !is_notify_select(&data.custom_id) {
             return Response::error("unknown component", 400);
         }
 
-        let offered = offered_role_ids(message, NOTIFY_CUSTOM_ID);
+        // Each row is an independent select menu; only diff against the
+        // roles the one that actually submitted offered, not every row in
+        // the message.
+        let offered = offered_role_ids(message, &data.custom_id);
         let (to_add, to_remove) = diff_roles(&offered, &member.roles, &data.values);
 
         let bot_token = env.secret("DISCORD_BOT_TOKEN")?.to_string();

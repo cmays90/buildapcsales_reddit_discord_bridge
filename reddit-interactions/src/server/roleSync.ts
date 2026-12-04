@@ -12,14 +12,25 @@ import {
 } from './discord.ts'
 import {logWarn} from './log.ts'
 
-/** Discord string-select components cap at 25 options. */
-const MAX_PICKER_OPTIONS = 25
+/** Discord string-select components cap at 25 options each. */
+const MAX_OPTIONS_PER_SELECT = 25
+
+/** Discord messages cap at 5 action rows, so at most 5 select menus. */
+const MAX_SELECT_ROWS = 5
+
+/**
+ * The picker's overall option cap: one select menu's worth of options
+ * wouldn't fit buildapcsales' flair count (34+), so the picker spreads
+ * options across up to MAX_SELECT_ROWS select menus (see chunkOptions) -
+ * raising the real limit to 125 options.
+ */
+const MAX_PICKER_OPTIONS = MAX_OPTIONS_PER_SELECT * MAX_SELECT_ROWS
 
 /** Placeholder text for a role-picker message the bot creates itself. */
 const PICKER_PLACEHOLDER = 'Choose notification categories'
 
 /**
- * Caps the option list at Discord's 25-option select-menu limit, keeping the
+ * Caps the option list at the picker's overall limit, keeping the
  * alphabetically first ones. Returns whether truncation happened so the
  * caller can log it.
  */
@@ -31,6 +42,33 @@ export function clampOptions(options: readonly PickerOption[]): {
     return {options: [...options], truncated: false}
   const sorted = [...options].sort((a, b) => a.label.localeCompare(b.label))
   return {options: sorted.slice(0, MAX_PICKER_OPTIONS), truncated: true}
+}
+
+/** Splits an option list into groups of at most MAX_OPTIONS_PER_SELECT, preserving order. */
+export function chunkOptions(
+  options: readonly PickerOption[],
+): PickerOption[][] {
+  const chunks: PickerOption[][] = []
+  for (let i = 0; i < options.length; i += MAX_OPTIONS_PER_SELECT) {
+    chunks.push(options.slice(i, i + MAX_OPTIONS_PER_SELECT))
+  }
+  return chunks.length ? chunks : [[]]
+}
+
+/**
+ * A row's placeholder: the base text alone for a single-row picker, or with
+ * an alphabetical range appended (from the row's first and last option's
+ * initial) when there are multiple rows to tell them apart.
+ */
+export function placeholderFor(
+  chunk: readonly PickerOption[],
+  totalRows: number,
+): string {
+  if (totalRows <= 1 || chunk.length === 0) return PICKER_PLACEHOLDER
+  const first = chunk[0]?.label[0]?.toUpperCase() ?? ''
+  const last = chunk[chunk.length - 1]?.label[0]?.toUpperCase() ?? ''
+  const range = first === last ? first : `${first}–${last}`
+  return `${PICKER_PLACEHOLDER} (${range})`
 }
 
 /**
@@ -122,14 +160,16 @@ export async function syncFlairRoles(opts: {
       botToken,
     )
     if (current) {
-      const next = diffOptions(current.options, clamped)
+      const currentFlat = current.rows.flatMap(row => row.options)
+      const next = diffOptions(currentFlat, clamped)
       if (next) {
+        const chunks = chunkOptions(next)
         await updatePickerOptions(
           pickerChannelId,
           pickerMessageId,
           botToken,
-          next,
-          current.placeholder,
+          chunks,
+          chunks.map(chunk => placeholderFor(chunk, chunks.length)),
         )
       }
       return {pickerMessageId, roleIds}
@@ -141,11 +181,12 @@ export async function syncFlairRoles(opts: {
     })
   }
 
+  const newChunks = chunkOptions(clamped)
   const newMessageId = await createPickerMessage(
     pickerChannelId,
     botToken,
-    clamped,
-    PICKER_PLACEHOLDER,
+    newChunks,
+    newChunks.map(chunk => placeholderFor(chunk, newChunks.length)),
   )
   await pinMessage(pickerChannelId, newMessageId, botToken)
   return {pickerMessageId: newMessageId, roleIds}

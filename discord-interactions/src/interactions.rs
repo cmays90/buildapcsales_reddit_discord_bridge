@@ -4,7 +4,16 @@
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use serde::Deserialize;
 
-pub const NOTIFY_CUSTOM_ID: &str = "notify-roles";
+/// Prefix for the role-picker's select-menu custom_ids. The picker can span
+/// multiple select menus (one per Discord action row) to get past the
+/// 25-option-per-select cap, so each row carries its own
+/// `{NOTIFY_CUSTOM_ID_PREFIX}{rowIndex}` id rather than one fixed id.
+pub const NOTIFY_CUSTOM_ID_PREFIX: &str = "notify-roles-";
+
+/// Whether a component's custom_id belongs to the role-picker (any row).
+pub fn is_notify_select(custom_id: &str) -> bool {
+    custom_id.starts_with(NOTIFY_CUSTOM_ID_PREFIX)
+}
 
 #[derive(Debug, Deserialize)]
 pub struct Interaction {
@@ -180,7 +189,7 @@ mod tests {
         let message = Message {
             components: vec![ActionRow {
                 components: vec![Component {
-                    custom_id: NOTIFY_CUSTOM_ID.to_string(),
+                    custom_id: "notify-roles-0".to_string(),
                     options: vec![
                         ComponentOption {
                             value: "2".to_string(),
@@ -194,9 +203,46 @@ mod tests {
         };
 
         assert_eq!(
-            offered_role_ids(&message, NOTIFY_CUSTOM_ID),
+            offered_role_ids(&message, "notify-roles-0"),
             vec!["2".to_string(), "3".to_string()]
         );
+    }
+
+    #[test]
+    fn offered_role_ids_only_reads_the_row_that_submitted() {
+        let message = Message {
+            components: vec![
+                ActionRow {
+                    components: vec![Component {
+                        custom_id: "notify-roles-0".to_string(),
+                        options: vec![ComponentOption {
+                            value: "2".to_string(),
+                        }],
+                    }],
+                },
+                ActionRow {
+                    components: vec![Component {
+                        custom_id: "notify-roles-1".to_string(),
+                        options: vec![ComponentOption {
+                            value: "9".to_string(),
+                        }],
+                    }],
+                },
+            ],
+        };
+
+        assert_eq!(
+            offered_role_ids(&message, "notify-roles-1"),
+            vec!["9".to_string()]
+        );
+    }
+
+    #[test]
+    fn is_notify_select_matches_any_row_index() {
+        assert!(is_notify_select("notify-roles-0"));
+        assert!(is_notify_select("notify-roles-4"));
+        assert!(!is_notify_select("notify-roles"));
+        assert!(!is_notify_select("some-other-component"));
     }
 
     #[test]
