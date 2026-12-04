@@ -31,11 +31,15 @@ export function discordRoleNameForFlair(flairText: string): string {
 }
 
 /**
- * The role-picker select menu's custom_id. Duplicated from the identical
- * constant in discord-interactions/src/interactions.rs — the two sides
- * never share code, per docs/tech-stack.md, so keep them in sync by hand.
+ * Prefix for the role-picker's select-menu custom_ids. The picker can span
+ * multiple select menus (one per action row, see buildPickerComponents) to
+ * get past Discord's 25-option-per-select cap, so each row gets its own
+ * `${NOTIFY_CUSTOM_ID_PREFIX}${rowIndex}` id rather than one fixed id.
+ * Duplicated from the identical constant in
+ * discord-interactions/src/interactions.rs — the two sides never share
+ * code, per docs/tech-stack.md, so keep them in sync by hand.
  */
-export const NOTIFY_CUSTOM_ID = 'notify-roles'
+export const NOTIFY_CUSTOM_ID_PREFIX = 'notify-roles-'
 
 /**
  * The server banner shown on the role-picker message. Hardcoded rather than
@@ -82,10 +86,11 @@ type DiscordComponent = {
 }
 type DiscordMessageDetail = {components?: DiscordComponent[]}
 
-export type PickerState = {
+export type PickerRow = {
   options: PickerOption[]
   placeholder: string | undefined
 }
+export type PickerState = {rows: PickerRow[]}
 
 /**
  * Resolves each of `roleNames` to its Discord role id, creating any that
@@ -380,32 +385,36 @@ export function buildPickerEmbed(): {
   }
 }
 
-/** Builds the role-picker's single string-select row, shared by create and update. */
+/**
+ * Builds the role-picker's string-select rows, shared by create and update.
+ * One action row per chunk, each its own select menu (`rowChunks[i]` ->
+ * `${NOTIFY_CUSTOM_ID_PREFIX}${i}`) - Discord caps a single select at 25
+ * options but allows up to 5 action rows per message, so spreading the
+ * flair list across rows like this raises the real cap to 125 options.
+ */
 export function buildPickerComponents(
-  options: PickerOption[],
-  placeholder: string | undefined,
+  rowChunks: PickerOption[][],
+  placeholders: (string | undefined)[],
 ): DiscordComponent[] {
-  return [
-    {
-      type: 1,
-      components: [
-        {
-          type: 3,
-          custom_id: NOTIFY_CUSTOM_ID,
-          placeholder,
-          min_values: 0,
-          max_values: options.length,
-          options,
-        },
-      ],
-    },
-  ]
+  return rowChunks.map((options, i) => ({
+    type: 1,
+    components: [
+      {
+        type: 3,
+        custom_id: `${NOTIFY_CUSTOM_ID_PREFIX}${i}`,
+        placeholder: placeholders[i],
+        min_values: 0,
+        max_values: options.length,
+        options,
+      },
+    ],
+  }))
 }
 
 /**
- * Reads the role-picker message's current select-menu options and
- * placeholder. Returns `undefined` if the message no longer exists (deleted
- * out from under the bot), so the caller can recreate it.
+ * Reads the role-picker message's current select-menu rows (options and
+ * placeholder for each). Returns `undefined` if the message no longer
+ * exists (deleted out from under the bot), so the caller can recreate it.
  */
 export async function getPickerState(
   channelId: string,
@@ -422,37 +431,35 @@ export async function getPickerState(
     if (err instanceof DiscordApiError && err.status === 404) return undefined
     throw err
   }
-  const component = message.components
-    ?.flatMap(row => row.components ?? [])
-    .find(c => c.custom_id === NOTIFY_CUSTOM_ID)
-  return {
-    options: component?.options ?? [],
-    placeholder: component?.placeholder,
-  }
+  const rows = (message.components ?? [])
+    .flatMap(row => row.components ?? [])
+    .filter(c => c.custom_id?.startsWith(NOTIFY_CUSTOM_ID_PREFIX))
+    .map(c => ({options: c.options ?? [], placeholder: c.placeholder}))
+  return {rows}
 }
 
-/** Replaces the role-picker message's select-menu options, keeping its placeholder. */
+/** Replaces the role-picker message's select-menu rows. */
 export async function updatePickerOptions(
   channelId: string,
   messageId: string,
   botToken: string,
-  options: PickerOption[],
-  placeholder: string | undefined,
+  rowChunks: PickerOption[][],
+  placeholders: (string | undefined)[],
 ): Promise<void> {
   await discordFetch(`/channels/${channelId}/messages/${messageId}`, botToken, {
     method: 'PATCH',
     body: JSON.stringify({
-      components: buildPickerComponents(options, placeholder),
+      components: buildPickerComponents(rowChunks, placeholders),
     }),
   })
 }
 
-/** Posts a new role-picker message with the given options, returning its id. */
+/** Posts a new role-picker message with the given option rows, returning its id. */
 export async function createPickerMessage(
   channelId: string,
   botToken: string,
-  options: PickerOption[],
-  placeholder: string,
+  rowChunks: PickerOption[][],
+  placeholders: (string | undefined)[],
 ): Promise<string> {
   const message = await discordFetch<DiscordMessage>(
     `/channels/${channelId}/messages`,
@@ -461,7 +468,7 @@ export async function createPickerMessage(
       method: 'POST',
       body: JSON.stringify({
         embeds: [buildPickerEmbed()],
-        components: buildPickerComponents(options, placeholder),
+        components: buildPickerComponents(rowChunks, placeholders),
       }),
     },
   )

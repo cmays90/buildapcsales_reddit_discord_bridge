@@ -13,6 +13,17 @@
       }
     }
   },
+  "menu": {
+    "items": [
+      {
+        "label": "Sync Discord flair roles",
+        "description": "Immediately re-syncs Discord roles and the role-picker message with this subreddit's current flairs, instead of waiting for the next scheduled sync.",
+        "location": "subreddit",
+        "forUserType": "moderator",
+        "endpoint": "/internal/menu/sync-flair-roles"
+      }
+    ]
+  },
   "permissions": {
     "http": {
       "domains": ["discord.com"]

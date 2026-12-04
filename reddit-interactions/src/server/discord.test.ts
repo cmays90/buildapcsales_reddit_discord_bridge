@@ -40,18 +40,29 @@ test('commentsUrl falls back to the full reddit.com link for an unparsable perma
   )
 })
 
-test('buildPickerComponents embeds the options and caps max_values to their count', () => {
-  const options = [
+test('buildPickerComponents embeds each chunk in its own row and caps max_values to its count', () => {
+  const chunk0 = [
     {label: 'All Posts', value: '1'},
     {label: 'GPU', value: '2'},
   ]
-  const [row] = buildPickerComponents(options, 'Pick a category')
-  const [select] = row.components ?? []
-  assert.equal(select?.custom_id, 'notify-roles')
-  assert.equal(select?.placeholder, 'Pick a category')
-  assert.equal(select?.min_values, 0)
-  assert.equal(select?.max_values, options.length)
-  assert.deepEqual(select?.options, options)
+  const chunk1 = [{label: 'SSD', value: '3'}]
+  const rows = buildPickerComponents(
+    [chunk0, chunk1],
+    ['Pick a category (A-G)', 'Pick a category (S)'],
+  )
+  assert.equal(rows.length, 2)
+
+  const [select0] = rows[0]?.components ?? []
+  assert.equal(select0?.custom_id, 'notify-roles-0')
+  assert.equal(select0?.placeholder, 'Pick a category (A-G)')
+  assert.equal(select0?.min_values, 0)
+  assert.equal(select0?.max_values, chunk0.length)
+  assert.deepEqual(select0?.options, chunk0)
+
+  const [select1] = rows[1]?.components ?? []
+  assert.equal(select1?.custom_id, 'notify-roles-1')
+  assert.equal(select1?.max_values, chunk1.length)
+  assert.deepEqual(select1?.options, chunk1)
 })
 
 test('buildPickerEmbed has a non-empty description and an https image url', () => {

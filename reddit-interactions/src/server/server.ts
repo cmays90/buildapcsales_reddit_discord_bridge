@@ -1,13 +1,17 @@
 import {once} from 'node:events'
 import type {IncomingMessage, ServerResponse} from 'node:http'
-import type {OnPostSubmitRequest, TriggerResponse} from '@devvit/shared'
+import type {
+  OnPostSubmitRequest,
+  TriggerResponse,
+  UiResponse,
+} from '@devvit/shared'
 import {context, redis, settings} from '@devvit/web/server'
 import {postAnnouncement} from './discord.ts'
 import {errorDetail, logError, logWarn} from './log.ts'
 import {syncFlairRoles} from './roleSync.ts'
 
 type ErrorRsp = {error: string; status: number}
-type AnyRsp = TriggerResponse | ErrorRsp
+type AnyRsp = TriggerResponse | UiResponse | ErrorRsp
 
 /** Redis key (per-install scoped) holding the bot-created picker message id. */
 const PICKER_MESSAGE_ID_KEY = 'discordPickerMessageId'
@@ -66,6 +70,8 @@ async function route(
     rsp = await routePostSubmit(reqMsg)
   } else if (endpoint === 'internal/on/schedule/sync-flair-roles') {
     rsp = await routeSyncFlairRoles()
+  } else if (endpoint === 'internal/menu/sync-flair-roles') {
+    rsp = await routeSyncFlairRolesMenu()
   } else {
     rsp = {error: 'not found', status: 404}
   }
@@ -126,22 +132,30 @@ async function routePostSubmit(
   return {}
 }
 
-async function routeSyncFlairRoles(): Promise<TriggerResponse> {
+type SyncOutcome = {ok: true} | {ok: false; reason: string}
+
+/**
+ * Does the actual flair-role sync and reports what happened, shared by the
+ * cron-driven route (which just logs) and the moderator menu action (which
+ * needs a result to show as a toast).
+ */
+async function performFlairRoleSync(): Promise<SyncOutcome> {
   const [botToken, guildId, pickerChannelId] = await Promise.all([
     settings.get<string>('discordBotToken'),
     settings.get<string>('discordGuildId'),
     settings.get<string>('discordPickerChannelId'),
   ])
   if (!botToken || !guildId || !pickerChannelId) {
+    const missing = missingSettings({
+      discordBotToken: botToken,
+      discordGuildId: guildId,
+      discordPickerChannelId: pickerChannelId,
+    }).join(',')
     logWarn('flair role sync skipped: subreddit not configured', {
       subreddit: context.subredditName,
-      missing: missingSettings({
-        discordBotToken: botToken,
-        discordGuildId: guildId,
-        discordPickerChannelId: pickerChannelId,
-      }).join(','),
+      missing,
     })
-    return {}
+    return {ok: false, reason: `subreddit not configured (missing: ${missing})`}
   }
 
   try {
@@ -157,13 +171,28 @@ async function routeSyncFlairRoles(): Promise<TriggerResponse> {
       await redis.set(PICKER_MESSAGE_ID_KEY, pickerMessageId)
     }
     await redis.set(ROLE_CACHE_KEY, JSON.stringify(roleIds))
+    return {ok: true}
   } catch (err) {
     logError('flair role sync failed', {
       subreddit: context.subredditName,
       err: errorDetail(err),
     })
+    return {ok: false, reason: 'Discord API error - check the logs'}
   }
+}
+
+async function routeSyncFlairRoles(): Promise<TriggerResponse> {
+  await performFlairRoleSync()
   return {}
+}
+
+async function routeSyncFlairRolesMenu(): Promise<UiResponse> {
+  const outcome = await performFlairRoleSync()
+  return {
+    showToast: outcome.ok
+      ? {text: 'Discord flair roles synced.', appearance: 'success'}
+      : {text: `Flair role sync failed: ${outcome.reason}`},
+  }
 }
 
 async function readJson<T>(reqMsg: IncomingMessage): Promise<T> {
