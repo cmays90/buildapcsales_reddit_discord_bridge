@@ -18,15 +18,15 @@
     "watch": "npm run build:server -- --watch=forever"
   },
   "dependencies": {
-    "@devvit/shared": "0.15.6",
-    "@devvit/web": "0.15.6"
+    "@devvit/shared": "0.15.9",
+    "@devvit/web": "0.15.9"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.9",
-    "@types/node": "26.6.7",
-    "devvit": "0.15.6",
+    "@biomejs/biome": "2.6.12",
+    "@types/node": "26.6.12",
+    "devvit": "0.15.9",
     "esbuild": "0.28.2",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   },
   "engines": {
     "node": ">=24.0.0"
